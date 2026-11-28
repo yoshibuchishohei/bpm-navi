@@ -1,14 +1,29 @@
 {
   "name": "bpm-navi",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "レコードDJ中に、次の曲のBPMと合わせるピッチ％を確認するローカルアプリ",
   "private": true,
+  "type": "commonjs",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "build": "tsc -p web && vite build",
+    "dev": "vite",
+    "typecheck": "tsc -p web"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20.19"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "typescript": "5.9.3",
+    "vite": "8.4.0"
+  }
 }
