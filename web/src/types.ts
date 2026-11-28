@@ -11,11 +11,15 @@ export interface Track {
   bpmSource: BpmSource;
   sources?: Partial<Record<ProviderName, number | null>>;
   check?: CheckStatus;
+  /** 整理用のタグ（例：ヒップホップ、90s） */
+  tags?: string[];
   played: boolean;
   added: string;
 }
 
 export interface AppState {
+  /** リストを絞り込んでいるタグ（すべて付いている曲だけ表示） */
+  filterTags?: string[];
   tracks: Track[];
   /** 今鳴っているテンポ。まだ何もかけていなければ null */
   tempo: number | null;

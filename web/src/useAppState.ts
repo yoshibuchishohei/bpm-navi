@@ -3,6 +3,7 @@ import type { AppState, BpmSource, CheckStatus, ProviderName, Track } from "./ty
 import { getState, putState } from "./lib/api";
 import { needPitch, r1 } from "./lib/pitch";
 import { norm } from "./lib/text";
+import { withTags, withoutTag } from "./lib/tags";
 
 const empty = (): AppState => ({ tracks: [], tempo: null, now: null, next: null, seq: 0 });
 
@@ -25,6 +26,7 @@ export interface NewTrack {
   bpmSource: BpmSource;
   sources?: Partial<Record<ProviderName, number | null>>;
   check?: CheckStatus;
+  tags?: string[];
 }
 
 export type SaveStatus = "" | "saving" | "saved" | "error";
@@ -61,8 +63,16 @@ export function useAppState() {
   const addTrack = useCallback((n: NewTrack): string => {
     const s = stateRef.current;
     const ex = findSame(s, n.artist, n.title);
-    if (ex) return ex.id;
-    const t: Track = { id: "t" + s.seq, ...n, bpm: r1(n.bpm), played: false, added: new Date().toISOString() };
+    if (ex) {
+      // すでにある曲：新しいタグだけ足す
+      if (n.tags?.length) {
+        const next = { ...s, tracks: s.tracks.map(t => (t.id === ex.id ? { ...t, tags: withTags(t.tags, n.tags!) } : t)) };
+        stateRef.current = next;
+        setState(next);
+      }
+      return ex.id;
+    }
+    const t: Track = { id: "t" + s.seq, ...n, tags: withTags([], n.tags || []), bpm: r1(n.bpm), played: false, added: new Date().toISOString() };
     const next = { ...s, tracks: [...s.tracks, t], seq: s.seq + 1 };
     stateRef.current = next; // 同じ処理の中で続けて追加しても id が重ならないように
     setState(next);
@@ -112,7 +122,15 @@ export function useAppState() {
   const resetSession = useCallback(() =>
     update(s => ({ ...s, tempo: null, now: null, next: null, tracks: s.tracks.map(t => ({ ...t, played: false })) })), [update]);
 
+  const setFilterTags = useCallback((tags: string[]) => update(s => ({ ...s, filterTags: tags })), [update]);
+
+  /** 複数の曲にタグを付ける／外す */
+  const tagTracks = useCallback((ids: string[], tag: string, add: boolean) => update(s => ({
+    ...s,
+    tracks: s.tracks.map(t => (ids.includes(t.id) ? { ...t, tags: add ? withTags(t.tags, [tag]) : withoutTag(t.tags, tag) } : t)),
+  })), [update]);
+
   const inLibrary = useCallback((artist: string, title: string) => !!findSame(stateRef.current, artist, title), []);
 
-  return { state, loaded, loadError, saveStatus, addTrack, setNext, play, nudge, updateTrack, deleteTrack, resetSession, inLibrary };
+  return { state, loaded, loadError, saveStatus, addTrack, setNext, play, nudge, updateTrack, deleteTrack, resetSession, inLibrary, setFilterTags, tagTracks };
 }

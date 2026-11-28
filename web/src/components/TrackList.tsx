@@ -17,6 +17,11 @@ interface Props {
   onDouble: (t: Track) => void;
   onEdit: (t: Track) => void;
   onDelete: (t: Track) => void;
+  /** 複数選択モード */
+  selecting: boolean;
+  selected: Set<string>;
+  onToggleSelect: (t: Track) => void;
+  onTagClick: (tag: string) => void;
 }
 
 export function TrackList(p: Props) {
@@ -36,13 +41,20 @@ export function TrackList(p: Props) {
     const key = isLocal ? item.track.id : `r${i}`;
     return (
       <div key={key} ref={p.query && i === p.highlight ? hlRef : undefined} className={cls} role="listitem"
-        onClick={e => { if (!(e.target as HTMLElement).closest("button")) p.onChoose(item); }}>
+        onClick={e => {
+          if ((e.target as HTMLElement).closest("button")) return;
+          if (p.selecting && t) p.onToggleSelect(t); else p.onChoose(item);
+        }}>
         <div className="name">
+          {p.selecting && t && <input type="checkbox" className="sel" checked={p.selected.has(t.id)} readOnly aria-label="選択" />}
           {isLocal ? `${t!.artist} – ${t!.title}` : `${r!.artist} – ${r!.title}`}
           {t && t.id === p.nextId && <span className="badge">NEXT</span>}
           {t?.played && <small>かけ済み</small>}
           {t && needsCheck(t.check) && t.bpmSource !== "manual" && <span className="badge warn" title="2社の値がずれています。修正から確認してください">要確認</span>}
           {t && <span className="src" title={`BPMの出どころ：${sourceLabel[t.bpmSource]}`}>{sourceShort[t.bpmSource]}</span>}
+          {t?.tags?.map(tag => (
+            <button key={tag} className="rowtag" title={`「${tag}」で絞り込む`} onClick={() => p.onTagClick(tag)}>{tag}</button>
+          ))}
           {r && <span className={"chk " + r.check}>{checkText(r)}</span>}
         </div>
         <div className="bpm num">{bpm == null ? "—" : r1(bpm).toFixed(1)}</div>

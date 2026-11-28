@@ -99,3 +99,22 @@ footer{margin-top:24px;font-size:12.5px;color:var(--mute);display:flex;justify-c
   .row .act{grid-column:1/-1}
   .panel .f{grid-template-columns:minmax(0,1fr)}
 }
+
+/* タグ */
+.tagbar{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}
+.tagbtn{min-height:34px;border-radius:999px;padding:0 12px;font-size:13px;color:var(--mute)}
+.tagbtn .num{font-size:14px;color:var(--dim);margin-left:4px}
+.tagbtn.on{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.tagbtn.on .num{color:#5c554e}
+.tools button.on{border-color:var(--red);color:var(--red)}
+.rowtag{min-height:0;padding:0 7px;margin-left:6px;border-radius:999px;font-size:11.5px;color:var(--mute);background:transparent;border:1px solid var(--line);vertical-align:1px;line-height:18px}
+.rowtag:hover{color:var(--ink)}
+.tagrow{display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap}
+.taginput{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:1;min-width:220px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:4px 6px}
+.panel .taginput input{border:0;background:transparent;padding:5px 4px;flex:1;min-width:140px;width:auto}
+.panel .taginput input:focus-visible{outline:none}
+.taginput:focus-within{outline:2px solid var(--red);outline-offset:2px}
+.tagchip{display:inline-flex;align-items:center;gap:2px;background:#2d2824;border-radius:999px;padding:2px 4px 2px 10px;font-size:13px}
+.tagchip button{min-height:0;border:0;background:transparent;color:var(--mute);padding:0 6px;font-size:14px;line-height:20px}
+.selbar{border-color:#5a4036}
+.sel{margin:0 8px 0 0;vertical-align:-2px;accent-color:var(--red)}

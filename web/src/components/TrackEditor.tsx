@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { CheckStatus, ProviderName } from "../types";
 import { sourceLabel } from "../lib/labels";
+import { withTags, withoutTag } from "../lib/tags";
+import { TagInput } from "./TagInput";
 
 export interface EditorInit {
   mode: "add" | "edit";
@@ -9,20 +11,23 @@ export interface EditorInit {
   bpm?: number | null;
   sources?: Partial<Record<ProviderName, number | null>>;
   check?: CheckStatus;
+  tags?: string[];
 }
 
 interface Props {
   init: EditorInit;
-  onSubmit: (v: { artist: string; title: string; bpm: number; fromSource: ProviderName | null }) => void;
+  tagSuggestions: string[];
+  onSubmit: (v: { artist: string; title: string; bpm: number; fromSource: ProviderName | null; tags: string[] }) => void;
   onCancel: () => void;
   onError: (msg: string) => void;
 }
 
-export function TrackEditor({ init, onSubmit, onCancel, onError }: Props) {
+export function TrackEditor({ init, tagSuggestions, onSubmit, onCancel, onError }: Props) {
   const [artist, setArtist] = useState(init.artist);
   const [title, setTitle] = useState(init.title);
   const [bpm, setBpm] = useState(init.bpm != null ? String(init.bpm) : "");
   const [fromSource, setFromSource] = useState<ProviderName | null>(null);
+  const [tags, setTags] = useState<string[]>(init.tags || []);
   const firstEmpty = useRef<HTMLInputElement>(null);
   const bpmRef = useRef<HTMLInputElement>(null);
 
@@ -37,7 +42,7 @@ export function TrackEditor({ init, onSubmit, onCancel, onError }: Props) {
     e.preventDefault();
     const b = parseFloat(bpm);
     if (!(b >= 30 && b <= 300)) { onError("BPMは30〜300で入力してください"); return; }
-    onSubmit({ artist: artist.trim(), title: title.trim(), bpm: b, fromSource });
+    onSubmit({ artist: artist.trim(), title: title.trim(), bpm: b, fromSource, tags });
   };
 
   return (
@@ -49,6 +54,11 @@ export function TrackEditor({ init, onSubmit, onCancel, onError }: Props) {
         <input ref={bpmRef} value={bpm} onChange={e => { setBpm(e.target.value); setFromSource(null); }} placeholder="BPM" inputMode="decimal" required />
         <button className="primary" type="submit">{init.mode === "edit" ? "保存" : "追加して次の曲に"}</button>
       </form>
+      <div className="tagrow">
+        <span className="note">タグ：</span>
+        <TagInput tags={tags} suggestions={tagSuggestions.filter(t => !tags.includes(t))}
+          onAdd={t => setTags(ts => withTags(ts, [t]))} onRemove={t => setTags(ts => withoutTag(ts, t))} />
+      </div>
       {candidates.length > 0 && (
         <div className="cands">
           ネットの値：

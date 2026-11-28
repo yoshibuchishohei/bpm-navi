@@ -8,6 +8,9 @@ import { Deck } from "./components/Deck";
 import { TrackList } from "./components/TrackList";
 import { TrackEditor, type EditorInit } from "./components/TrackEditor";
 import { BulkAdd } from "./components/BulkAdd";
+import { TagBar } from "./components/TagBar";
+import { TagInput } from "./components/TagInput";
+import { hasTag, sameTag, tagCounts, withTags } from "./lib/tags";
 
 type Editor = (EditorInit & { trackId?: string; result?: LookupResult }) | null;
 
@@ -22,6 +25,8 @@ export function App() {
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
   const [toastMsg, setToastMsg] = useState("");
   const [resetArmed, setResetArmed] = useState(false);
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const searchRef = useRef<HTMLInputElement>(null);
   const toastTimer = useRef<number>(undefined);
 
@@ -37,7 +42,7 @@ export function App() {
   // ---- ネット検索（入力が止まってから） ----
   const q = query.trim();
   useEffect(() => {
-    if (q.length < 2) { setRemote({ q: "", results: [], note: "" }); return; }
+    if (q.length < 2 || q.startsWith("#")) { setRemote({ q: "", results: [], note: "" }); return; }
     const ctrl = new AbortController();
     const t = setTimeout(() => {
       setRemote(r => ({ ...r, note: "ネットで検索中…" }));
@@ -55,16 +60,24 @@ export function App() {
 
   // ---- リストに並べる曲 ----
   const byId = (id: string | null | undefined) => state.tracks.find(t => t.id === id) || null;
+  const filterTags = state.filterTags || [];
+  const counts = useMemo(() => tagCounts(state.tracks), [state.tracks]);
   const { items, localCount } = useMemo(() => {
-    const nq = norm(q);
+    const tagOnly = q.startsWith("#");
+    const nq = norm(tagOnly ? q.slice(1) : q);
+    const matchQuery = (t: Track) => {
+      if (!nq) return true;
+      const tagHit = (t.tags || []).some(tag => norm(tag).includes(nq));
+      return tagOnly ? tagHit : tagHit || norm(t.artist + t.title).includes(nq);
+    };
     const local = state.tracks
-      .filter(t => t.id !== state.now?.id && (!nq || norm(t.artist + t.title).includes(nq)))
+      .filter(t => t.id !== state.now?.id && filterTags.every(f => hasTag(t, f)) && matchQuery(t))
       .sort((a, b) => Number(a.played) - Number(b.played)
         || (state.tempo == null ? a.bpm - b.bpm : Math.abs(needPitch(state.tempo, a.bpm)!) - Math.abs(needPitch(state.tempo, b.bpm)!)));
     const rem = q && remote.q === q ? remote.results.filter(r => !app.inLibrary(r.artist, r.title)) : [];
     const items: ListItem[] = [...local.map(track => ({ kind: "local" as const, track })), ...rem.map(result => ({ kind: "remote" as const, result }))];
     return { items, localCount: local.length };
-  }, [state, q, remote, app]);
+  }, [state, q, remote, app, filterTags]);
 
   useEffect(() => { setHl(0); }, [q]);
   useEffect(() => { if (hl >= items.length) setHl(Math.max(0, items.length - 1)); }, [items.length, hl]);
@@ -79,10 +92,10 @@ export function App() {
     } else {
       const r = item.result;
       if (r.bpm == null || !r.bpmSource) {
-        setEditor({ mode: "add", artist: r.artist, title: r.title, sources: r.sources, check: r.check, result: r });
+        setEditor({ mode: "add", artist: r.artist, title: r.title, sources: r.sources, check: r.check, result: r, tags: filterTags });
         return;
       }
-      const id = app.addTrack({ artist: r.artist, title: r.title, bpm: r.bpm, bpmSource: r.bpmSource, sources: r.sources, check: r.check });
+      const id = app.addTrack({ artist: r.artist, title: r.title, bpm: r.bpm, bpmSource: r.bpmSource, sources: r.sources, check: r.check, tags: filterTags });
       app.setNext(id); clearSearch(); toast(r.check === "mismatch" || r.check === "double" ? "追加しました（2社の値がずれているので要確認）" : "追加して次の曲に設定しました");
     }
     focusSearch();
@@ -96,10 +109,21 @@ export function App() {
 
   const openManual = () => {
     const { artist, title } = splitArtistTitle(query);
-    setEditor({ mode: "add", artist, title });
+    setEditor({ mode: "add", artist, title, tags: filterTags });
   };
 
-  const editTrack = (t: Track) => setEditor({ mode: "edit", trackId: t.id, artist: t.artist, title: t.title, bpm: t.bpm, sources: t.sources, check: t.check });
+  const editTrack = (t: Track) => setEditor({ mode: "edit", trackId: t.id, artist: t.artist, title: t.title, bpm: t.bpm, sources: t.sources, check: t.check, tags: t.tags });
+
+  const toggleFilter = (tag: string) =>
+    app.setFilterTags(filterTags.some(f => sameTag(f, tag)) ? filterTags.filter(f => !sameTag(f, tag)) : [...filterTags, tag]);
+
+  const toggleSelect = (t: Track) => setSelected(prev => {
+    const n = new Set(prev);
+    if (n.has(t.id)) n.delete(t.id); else n.add(t.id);
+    return n;
+  });
+  const endSelecting = () => { setSelecting(false); setSelected(new Set()); };
+  const selectedTags = tagCounts(state.tracks.filter(t => selected.has(t.id)));
 
   // キーボード（入力欄の外）。最新の関数を参照するため ref 経由にする
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
@@ -124,7 +148,9 @@ export function App() {
     else if (e.key === "Enter") {
       e.preventDefault();
       if (empty) return;
-      if (items.length) choose(items[hl]); else openManual();
+      if (items.length) choose(items[hl]);
+      else if (q.startsWith("#")) toast("そのタグの曲はありません");
+      else openManual();
     }
     else if (e.key === "Escape") clearSearch();
     else if (empty && e.key === " ") { e.preventDefault(); play(e.shiftKey); }
@@ -161,7 +187,7 @@ export function App() {
             <div className="search">
               <input ref={searchRef} value={query} onChange={e => setQuery(e.target.value)} onKeyDown={onSearchKey}
                 autoComplete="off" aria-label="曲を探す"
-                placeholder="曲名、または「アーティスト - 曲名」で探す（Enterで次の曲に）" />
+                placeholder="曲名・「アーティスト - 曲名」・#タグ で探す（Enterで次の曲に）" />
             </div>
             <div className="keys">
               <span><kbd>Enter</kbd> 次の曲に設定／追加</span>
@@ -183,14 +209,18 @@ export function App() {
         </section>
 
         {editor && (
-          <TrackEditor key={JSON.stringify(editor)} init={editor} onError={toast}
+          <TrackEditor key={JSON.stringify(editor)} init={editor} onError={toast} tagSuggestions={counts.map(c => c.tag)}
             onCancel={() => { setEditor(null); focusSearch(); }}
             onSubmit={v => {
               if (editor.mode === "edit" && editor.trackId) {
-                app.updateTrack(editor.trackId, { artist: v.artist, title: v.title, bpm: r1(v.bpm), bpmSource: v.fromSource ?? "manual", check: undefined });
+                const old = byId(editor.trackId);
+                const bpmChanged = !old || r1(v.bpm) !== old.bpm;
+                app.updateTrack(editor.trackId, bpmChanged
+                  ? { artist: v.artist, title: v.title, tags: v.tags, bpm: r1(v.bpm), bpmSource: v.fromSource ?? "manual", check: undefined }
+                  : { artist: v.artist, title: v.title, tags: v.tags });
                 toast("修正しました");
               } else {
-                const id = app.addTrack({ artist: v.artist, title: v.title, bpm: v.bpm, bpmSource: v.fromSource ?? "manual", sources: editor.sources });
+                const id = app.addTrack({ artist: v.artist, title: v.title, bpm: v.bpm, bpmSource: v.fromSource ?? "manual", sources: editor.sources, tags: v.tags });
                 app.setNext(id); clearSearch(); toast("追加して次の曲に設定しました");
               }
               setEditor(null); focusSearch();
@@ -200,6 +230,9 @@ export function App() {
         <div className="listhead">
           <h2>{q ? `「${q}」の候補` : state.tempo == null ? "BPM順" : "つなぎやすい順"}</h2>
           <div className="tools">
+            <button className={selecting ? "on" : ""} onClick={() => (selecting ? endSelecting() : setSelecting(true))}>
+              {selecting ? "選択を終える" : "選んでタグ付け"}
+            </button>
             <button onClick={openManual}>手入力で追加</button>
             <button onClick={() => setBulkOpen(o => !o)}>まとめて追加</button>
             <button onClick={() => {
@@ -211,7 +244,40 @@ export function App() {
 
         {bulkOpen && (
           <BulkAdd inLibrary={app.inLibrary} onClose={() => setBulkOpen(false)}
-            onAdd={list => { list.forEach(n => app.addTrack(n)); toast(`${list.length}曲を追加しました`); }} />
+            onAdd={list => {
+              list.forEach(n => app.addTrack({ ...n, tags: withTags(n.tags, filterTags) }));
+              toast(`${list.length}曲を追加しました` + (filterTags.length ? `（タグ：${filterTags.join("、")}）` : ""));
+            }} />
+        )}
+
+        <TagBar counts={counts} active={filterTags} total={state.tracks.length}
+          onToggle={toggleFilter} onClear={() => app.setFilterTags([])} />
+
+        {selecting && (
+          <div className="panel selbar">
+            <div className="btnrow" style={{ marginTop: 0 }}>
+              <b>{selected.size}曲を選択中</b>
+              <button onClick={() => setSelected(new Set(items.flatMap(it => (it.kind === "local" ? [it.track.id] : []))))}>表示中を全部選ぶ</button>
+              <button onClick={() => setSelected(new Set())}>選択を外す</button>
+            </div>
+            <div className="tagrow">
+              <TagInput suggestions={counts.map(c => c.tag)} placeholder="選んだ曲に付けるタグ（Enter）"
+                onAdd={tag => {
+                  if (!selected.size) { toast("先に曲を選んでください"); return; }
+                  app.tagTracks([...selected], tag, true); toast(`${selected.size}曲に「${tag}」を付けました`);
+                }} />
+            </div>
+            {selectedTags.length > 0 && (
+              <div className="cands">選んだ曲から外す：
+                {selectedTags.map(({ tag, count }) => (
+                  <button key={tag} onClick={() => { app.tagTracks([...selected], tag, false); toast(`「${tag}」を外しました`); }}>
+                    {tag}（{count}） ×
+                  </button>
+                ))}
+              </div>
+            )}
+            <p className="note">リストの曲をクリックすると選択／解除します。</p>
+          </div>
         )}
 
         <TrackList items={items} localCount={localCount} query={q} highlight={hl} tempo={state.tempo} nextId={state.next}
@@ -220,7 +286,8 @@ export function App() {
           onHalf={t => app.updateTrack(t.id, { bpm: r1(t.bpm / 2), bpmSource: "manual", check: undefined })}
           onDouble={t => app.updateTrack(t.id, { bpm: r1(t.bpm * 2), bpmSource: "manual", check: undefined })}
           onEdit={editTrack}
-          onDelete={t => { app.deleteTrack(t.id); toast("削除しました"); }} />
+          onDelete={t => { app.deleteTrack(t.id); toast("削除しました"); }}
+          selecting={selecting} selected={selected} onToggleSelect={toggleSelect} onTagClick={toggleFilter} />
 
         <footer>
           <span>
