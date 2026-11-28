@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AppState, BpmSource, CheckStatus, ProviderName, Track } from "./types";
+import type { AppState, BpmSource, CheckStatus, ProviderName, SortMode, Track } from "./types";
 import { getState, putState } from "./lib/api";
 import { needPitch, r1 } from "./lib/pitch";
 import { norm } from "./lib/text";
@@ -122,6 +122,8 @@ export function useAppState() {
   const resetSession = useCallback(() =>
     update(s => ({ ...s, tempo: null, now: null, next: null, tracks: s.tracks.map(t => ({ ...t, played: false })) })), [update]);
 
+  const setSortMode = useCallback((m: SortMode) => update(s => ({ ...s, sortMode: m })), [update]);
+
   const setFilterTags = useCallback((tags: string[]) => update(s => ({ ...s, filterTags: tags })), [update]);
 
   /** 複数の曲にタグを付ける／外す */
@@ -132,5 +134,5 @@ export function useAppState() {
 
   const inLibrary = useCallback((artist: string, title: string) => !!findSame(stateRef.current, artist, title), []);
 
-  return { state, loaded, loadError, saveStatus, addTrack, setNext, play, nudge, updateTrack, deleteTrack, resetSession, inLibrary, setFilterTags, tagTracks };
+  return { state, loaded, loadError, saveStatus, addTrack, setNext, play, nudge, updateTrack, deleteTrack, resetSession, inLibrary, setFilterTags, tagTracks, setSortMode };
 }

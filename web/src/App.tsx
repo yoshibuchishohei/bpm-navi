@@ -1,27 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import type { ListItem, LookupResult, ProviderStatus, Track } from "./types";
+import type { ProviderStatus, SortMode, Track } from "./types";
 import { useAppState } from "./useAppState";
-import { lookup, getStatus } from "./lib/api";
+import { getStatus } from "./lib/api";
 import { needPitch, r1, isOutOfRange } from "./lib/pitch";
-import { norm, splitArtistTitle } from "./lib/text";
+import { norm } from "./lib/text";
+import { hasTag, sameTag, tagCounts } from "./lib/tags";
 import { Deck } from "./components/Deck";
 import { TrackList } from "./components/TrackList";
 import { TrackEditor, type EditorInit } from "./components/TrackEditor";
-import { BulkAdd } from "./components/BulkAdd";
+import { AddPanel } from "./components/AddPanel";
 import { TagBar } from "./components/TagBar";
 import { TagInput } from "./components/TagInput";
-import { hasTag, sameTag, tagCounts, withTags } from "./lib/tags";
 
-type Editor = (EditorInit & { trackId?: string; result?: LookupResult }) | null;
+const SORTS: [SortMode, string][] = [["auto", "つなぎやすい順"], ["bpm", "BPM順"], ["artist", "アーティスト順"], ["added", "追加した順"]];
 
 export function App() {
   const app = useAppState();
   const { state } = app;
   const [query, setQuery] = useState("");
   const [hl, setHl] = useState(0);
-  const [remote, setRemote] = useState<{ q: string; results: LookupResult[]; note: string }>({ q: "", results: [], note: "" });
-  const [editor, setEditor] = useState<Editor>(null);
-  const [bulkOpen, setBulkOpen] = useState(false);
+  const [editor, setEditor] = useState<(EditorInit & { trackId: string }) | null>(null);
+  const [adding, setAdding] = useState<{ query: string } | null>(null);
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
   const [toastMsg, setToastMsg] = useState("");
   const [resetArmed, setResetArmed] = useState(false);
@@ -33,36 +32,19 @@ export function App() {
   const toast = useCallback((m: string) => {
     setToastMsg(m);
     clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToastMsg(""), 1600);
+    toastTimer.current = window.setTimeout(() => setToastMsg(""), 1800);
   }, []);
 
   useEffect(() => { getStatus().then(s => setProviders(s.providers)).catch(() => {}); }, []);
   useEffect(() => { if (app.loaded) searchRef.current?.focus(); }, [app.loaded]);
 
-  // ---- ネット検索（入力が止まってから） ----
+  // ---- ライブラリの一覧（検索・タグで絞り込み、並べ替え） ----
   const q = query.trim();
-  useEffect(() => {
-    if (q.length < 2 || q.startsWith("#")) { setRemote({ q: "", results: [], note: "" }); return; }
-    const ctrl = new AbortController();
-    const t = setTimeout(() => {
-      setRemote(r => ({ ...r, note: "ネットで検索中…" }));
-      lookup(q, ctrl.signal)
-        .then(d => setRemote({
-          q,
-          results: d.results || [],
-          note: [d.warnings?.length ? `一部の検索に失敗：${d.warnings.join(" / ")}` : "",
-            d.results?.length ? "" : "ネットに候補がありません。Enterで手入力して追加できます。"].filter(Boolean).join(" "),
-        }))
-        .catch(e => { if (e.name !== "AbortError") setRemote({ q, results: [], note: "サーバーに接続できませんでした" }); });
-    }, 350);
-    return () => { clearTimeout(t); ctrl.abort(); };
-  }, [q]);
-
-  // ---- リストに並べる曲 ----
   const byId = (id: string | null | undefined) => state.tracks.find(t => t.id === id) || null;
   const filterTags = state.filterTags || [];
+  const sortMode = state.sortMode || "auto";
   const counts = useMemo(() => tagCounts(state.tracks), [state.tracks]);
-  const { items, localCount } = useMemo(() => {
+  const list = useMemo(() => {
     const tagOnly = q.startsWith("#");
     const nq = norm(tagOnly ? q.slice(1) : q);
     const matchQuery = (t: Track) => {
@@ -70,35 +52,27 @@ export function App() {
       const tagHit = (t.tags || []).some(tag => norm(tag).includes(nq));
       return tagOnly ? tagHit : tagHit || norm(t.artist + t.title).includes(nq);
     };
-    const local = state.tracks
+    const pitchAbs = (t: Track) => Math.abs(needPitch(state.tempo, t.bpm) ?? 0);
+    const cmp: Record<SortMode, (a: Track, b: Track) => number> = {
+      auto: (a, b) => (state.tempo == null ? a.bpm - b.bpm : pitchAbs(a) - pitchAbs(b)),
+      bpm: (a, b) => a.bpm - b.bpm,
+      artist: (a, b) => a.artist.localeCompare(b.artist, "ja") || a.title.localeCompare(b.title, "ja"),
+      added: (a, b) => b.added.localeCompare(a.added),
+    };
+    return state.tracks
       .filter(t => t.id !== state.now?.id && filterTags.every(f => hasTag(t, f)) && matchQuery(t))
-      .sort((a, b) => Number(a.played) - Number(b.played)
-        || (state.tempo == null ? a.bpm - b.bpm : Math.abs(needPitch(state.tempo, a.bpm)!) - Math.abs(needPitch(state.tempo, b.bpm)!)));
-    const rem = q && remote.q === q ? remote.results.filter(r => !app.inLibrary(r.artist, r.title)) : [];
-    const items: ListItem[] = [...local.map(track => ({ kind: "local" as const, track })), ...rem.map(result => ({ kind: "remote" as const, result }))];
-    return { items, localCount: local.length };
-  }, [state, q, remote, app, filterTags]);
+      .sort((a, b) => Number(a.played) - Number(b.played) || cmp[sortMode](a, b));
+  }, [state, q, filterTags, sortMode]);
 
   useEffect(() => { setHl(0); }, [q]);
-  useEffect(() => { if (hl >= items.length) setHl(Math.max(0, items.length - 1)); }, [items.length, hl]);
+  useEffect(() => { if (hl >= list.length) setHl(Math.max(0, list.length - 1)); }, [list.length, hl]);
 
   // ---- 操作 ----
   const clearSearch = () => { setQuery(""); setHl(0); };
   const focusSearch = () => setTimeout(() => searchRef.current?.focus(), 0);
 
-  const choose = (item: ListItem) => {
-    if (item.kind === "local") {
-      app.setNext(item.track.id); clearSearch(); setEditor(null); toast("次の曲に設定しました");
-    } else {
-      const r = item.result;
-      if (r.bpm == null || !r.bpmSource) {
-        setEditor({ mode: "add", artist: r.artist, title: r.title, sources: r.sources, check: r.check, result: r, tags: filterTags });
-        return;
-      }
-      const id = app.addTrack({ artist: r.artist, title: r.title, bpm: r.bpm, bpmSource: r.bpmSource, sources: r.sources, check: r.check, tags: filterTags });
-      app.setNext(id); clearSearch(); toast(r.check === "mismatch" || r.check === "double" ? "追加しました（2社の値がずれているので要確認）" : "追加して次の曲に設定しました");
-    }
-    focusSearch();
+  const choose = (t: Track) => {
+    app.setNext(t.id); clearSearch(); setEditor(null); toast("次の曲に設定しました"); focusSearch();
   };
 
   const play = (zero: boolean) => {
@@ -107,10 +81,8 @@ export function App() {
     else toast(zero ? "ピッチ0でかけました。テンポを切り替えました" : "かけ始めました");
   };
 
-  const openManual = () => {
-    const { artist, title } = splitArtistTitle(query);
-    setEditor({ mode: "add", artist, title, tags: filterTags });
-  };
+  const openAdd = (initial = "") => { setAdding({ query: initial.startsWith("#") ? "" : initial }); setEditor(null); clearSearch(); };
+  const closeAdd = () => { setAdding(null); focusSearch(); };
 
   const editTrack = (t: Track) => setEditor({ mode: "edit", trackId: t.id, artist: t.artist, title: t.title, bpm: t.bpm, sources: t.sources, check: t.check, tags: t.tags });
 
@@ -128,6 +100,7 @@ export function App() {
   // キーボード（入力欄の外）。最新の関数を参照するため ref 経由にする
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
   keyRef.current = (e: KeyboardEvent) => {
+    if (e.key === "Escape" && adding && !e.defaultPrevented) { closeAdd(); return; }
     const tag = (document.activeElement?.tagName || "").toUpperCase();
     if (["INPUT", "TEXTAREA", "SELECT"].includes(tag)) return;
     if (e.key === " ") { e.preventDefault(); play(e.shiftKey); }
@@ -143,15 +116,16 @@ export function App() {
 
   const onSearchKey = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     const empty = query === "";
-    if (e.key === "ArrowDown") { e.preventDefault(); setHl(h => Math.min(h + 1, items.length - 1)); }
+    if (e.key === "ArrowDown") { e.preventDefault(); setHl(h => Math.min(h + 1, list.length - 1)); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setHl(h => Math.max(h - 1, 0)); }
     else if (e.key === "Enter") {
       e.preventDefault();
       if (empty) return;
-      if (items.length) choose(items[hl]);
+      if (list.length) choose(list[hl]);
       else if (q.startsWith("#")) toast("そのタグの曲はありません");
-      else openManual();
+      else toast("ライブラリにありません。Tab でネットから探して追加できます");
     }
+    else if (e.key === "Tab" && q && !list.length && !q.startsWith("#")) { e.preventDefault(); openAdd(q); }
     else if (e.key === "Escape") clearSearch();
     else if (empty && e.key === " ") { e.preventDefault(); play(e.shiftKey); }
     else if (empty && (e.key === "+" || e.key === ";")) { e.preventDefault(); app.nudge(0.1); }
@@ -163,6 +137,7 @@ export function App() {
   const nextTrack = byId(state.next);
   const nextPitch = nextTrack ? needPitch(state.tempo, nextTrack.bpm) : null;
   const gsb = providers.find(p => p.name === "getsongbpm");
+  const sortLabel = sortMode === "auto" ? (state.tempo == null ? "BPM順" : "つなぎやすい順") : SORTS.find(s => s[0] === sortMode)![1];
 
   if (app.loadError) {
     return <div className="wrap"><div className="warn">サーバーに接続できません。start.command（または npm start）で起動しているか確認して、ページを再読み込みしてください。</div></div>;
@@ -186,11 +161,11 @@ export function App() {
           <div>
             <div className="search">
               <input ref={searchRef} value={query} onChange={e => setQuery(e.target.value)} onKeyDown={onSearchKey}
-                autoComplete="off" aria-label="曲を探す"
-                placeholder="曲名・「アーティスト - 曲名」・#タグ で探す（Enterで次の曲に）" />
+                autoComplete="off" aria-label="ライブラリから探す"
+                placeholder="ライブラリから探す：曲名・アーティスト・#タグ（Enterで次の曲に）" />
             </div>
             <div className="keys">
-              <span><kbd>Enter</kbd> 次の曲に設定／追加</span>
+              <span><kbd>Enter</kbd> 次の曲に設定</span>
               <span><kbd>↑</kbd><kbd>↓</kbd> 候補を選ぶ</span>
               <span>入力欄が空のとき：<kbd>Space</kbd> 次の曲をかける</span>
               <span><kbd>Shift</kbd>+<kbd>Space</kbd> ピッチ0でかける</span>
@@ -208,47 +183,47 @@ export function App() {
               : "このピッチにすると今のテンポに揃います")} />
         </section>
 
+        {adding && (
+          <AddPanel key={adding.query} initialQuery={adding.query} autoTags={filterTags} tagSuggestions={counts.map(c => c.tag)}
+            inLibrary={app.inLibrary} onAdd={app.addTrack} onSetNext={app.setNext} onClose={closeAdd} toast={toast} />
+        )}
+
         {editor && (
-          <TrackEditor key={JSON.stringify(editor)} init={editor} onError={toast} tagSuggestions={counts.map(c => c.tag)}
+          <TrackEditor key={editor.trackId} init={editor} onError={toast} tagSuggestions={counts.map(c => c.tag)}
             onCancel={() => { setEditor(null); focusSearch(); }}
             onSubmit={v => {
-              if (editor.mode === "edit" && editor.trackId) {
-                const old = byId(editor.trackId);
-                const bpmChanged = !old || r1(v.bpm) !== old.bpm;
-                app.updateTrack(editor.trackId, bpmChanged
-                  ? { artist: v.artist, title: v.title, tags: v.tags, bpm: r1(v.bpm), bpmSource: v.fromSource ?? "manual", check: undefined }
-                  : { artist: v.artist, title: v.title, tags: v.tags });
-                toast("修正しました");
-              } else {
-                const id = app.addTrack({ artist: v.artist, title: v.title, bpm: v.bpm, bpmSource: v.fromSource ?? "manual", sources: editor.sources, tags: v.tags });
-                app.setNext(id); clearSearch(); toast("追加して次の曲に設定しました");
-              }
+              const old = byId(editor.trackId);
+              const bpmChanged = !old || r1(v.bpm) !== old.bpm || v.fromSource != null;
+              app.updateTrack(editor.trackId, bpmChanged
+                ? { artist: v.artist, title: v.title, tags: v.tags, bpm: r1(v.bpm), bpmSource: v.fromSource ?? "manual", check: undefined }
+                : { artist: v.artist, title: v.title, tags: v.tags });
+              toast("修正しました");
               setEditor(null); focusSearch();
             }} />
         )}
 
         <div className="listhead">
-          <h2>{q ? `「${q}」の候補` : state.tempo == null ? "BPM順" : "つなぎやすい順"}</h2>
+          <h2>
+            ライブラリ <span className="dim num">{state.tracks.length}曲</span>
+            {q && <span className="dim">「{q}」で絞り込み中 {list.length}曲</span>}
+          </h2>
           <div className="tools">
+            <button className="primary" onClick={() => (adding ? closeAdd() : openAdd())}>{adding ? "追加を閉じる" : "＋ 曲を追加"}</button>
             <button className={selecting ? "on" : ""} onClick={() => (selecting ? endSelecting() : setSelecting(true))}>
               {selecting ? "選択を終える" : "選んでタグ付け"}
             </button>
-            <button onClick={openManual}>手入力で追加</button>
-            <button onClick={() => setBulkOpen(o => !o)}>まとめて追加</button>
+            <label className="sort">
+              <span className="sr">並び順</span>
+              <select value={sortMode} onChange={e => app.setSortMode(e.target.value as SortMode)} aria-label="並び順">
+                {SORTS.map(([k, label]) => <option key={k} value={k}>{k === "auto" ? "自動（つなぎやすい順）" : label}</option>)}
+              </select>
+            </label>
             <button onClick={() => {
               if (!resetArmed) { setResetArmed(true); setTimeout(() => setResetArmed(false), 3000); return; }
               app.resetSession(); setResetArmed(false); toast("セッションをリセットしました（曲リストは残ります）");
             }}>{resetArmed ? "もう一度押すとリセット" : "セッションをリセット"}</button>
           </div>
         </div>
-
-        {bulkOpen && (
-          <BulkAdd inLibrary={app.inLibrary} onClose={() => setBulkOpen(false)}
-            onAdd={list => {
-              list.forEach(n => app.addTrack({ ...n, tags: withTags(n.tags, filterTags) }));
-              toast(`${list.length}曲を追加しました` + (filterTags.length ? `（タグ：${filterTags.join("、")}）` : ""));
-            }} />
-        )}
 
         <TagBar counts={counts} active={filterTags} total={state.tracks.length}
           onToggle={toggleFilter} onClear={() => app.setFilterTags([])} />
@@ -257,7 +232,7 @@ export function App() {
           <div className="panel selbar">
             <div className="btnrow" style={{ marginTop: 0 }}>
               <b>{selected.size}曲を選択中</b>
-              <button onClick={() => setSelected(new Set(items.flatMap(it => (it.kind === "local" ? [it.track.id] : []))))}>表示中を全部選ぶ</button>
+              <button onClick={() => setSelected(new Set(list.map(t => t.id)))}>表示中を全部選ぶ</button>
               <button onClick={() => setSelected(new Set())}>選択を外す</button>
             </div>
             <div className="tagrow">
@@ -280,8 +255,13 @@ export function App() {
           </div>
         )}
 
-        <TrackList items={items} localCount={localCount} query={q} highlight={hl} tempo={state.tempo} nextId={state.next}
-          remoteNote={remote.note} hasTracks={state.tracks.length > 0}
+        <p className="note listsort">{sortLabel}（かけ済みの曲は下へ）</p>
+        <TrackList tracks={list} highlight={q ? hl : null} tempo={state.tempo} nextId={state.next}
+          emptyNote={
+            q && !q.startsWith("#") ? <>ライブラリに「{q}」はありません。<button className="linkbtn" onClick={() => openAdd(q)}>ネットで探して追加する（Tab）</button></>
+            : !state.tracks.length ? <>まだ曲がありません。「＋ 曲を追加」から登録してください。</>
+            : <>条件に合う曲がありません。</>
+          }
           onChoose={choose}
           onHalf={t => app.updateTrack(t.id, { bpm: r1(t.bpm / 2), bpmSource: "manual", check: undefined })}
           onDouble={t => app.updateTrack(t.id, { bpm: r1(t.bpm * 2), bpmSource: "manual", check: undefined })}

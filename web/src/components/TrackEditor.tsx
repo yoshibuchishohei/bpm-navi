@@ -17,12 +17,15 @@ export interface EditorInit {
 interface Props {
   init: EditorInit;
   tagSuggestions: string[];
+  /** 追加画面の中に埋め込むとき（枠を出さない） */
+  embedded?: boolean;
+  submitLabel?: string;
   onSubmit: (v: { artist: string; title: string; bpm: number; fromSource: ProviderName | null; tags: string[] }) => void;
   onCancel: () => void;
   onError: (msg: string) => void;
 }
 
-export function TrackEditor({ init, tagSuggestions, onSubmit, onCancel, onError }: Props) {
+export function TrackEditor({ init, tagSuggestions, embedded, submitLabel, onSubmit, onCancel, onError }: Props) {
   const [artist, setArtist] = useState(init.artist);
   const [title, setTitle] = useState(init.title);
   const [bpm, setBpm] = useState(init.bpm != null ? String(init.bpm) : "");
@@ -46,13 +49,13 @@ export function TrackEditor({ init, tagSuggestions, onSubmit, onCancel, onError 
   };
 
   return (
-    <div className="panel" onKeyDown={e => { if (e.key === "Escape") onCancel(); }}>
-      <h3>{init.mode === "edit" ? "曲を修正" : "BPMを入力して追加"}</h3>
+    <div className={embedded ? "" : "panel"} onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }}>
+      {!embedded && <h3>{init.mode === "edit" ? "曲を修正" : "BPMを入力して追加"}</h3>}
       <form className="f" onSubmit={submit}>
         <input ref={init.artist ? undefined : firstEmpty} value={artist} onChange={e => setArtist(e.target.value)} placeholder="アーティスト" required />
         <input ref={init.artist && !init.title ? firstEmpty : undefined} value={title} onChange={e => setTitle(e.target.value)} placeholder="曲名" required />
         <input ref={bpmRef} value={bpm} onChange={e => { setBpm(e.target.value); setFromSource(null); }} placeholder="BPM" inputMode="decimal" required />
-        <button className="primary" type="submit">{init.mode === "edit" ? "保存" : "追加して次の曲に"}</button>
+        <button className="primary" type="submit">{submitLabel ?? (init.mode === "edit" ? "保存" : "追加")}</button>
       </form>
       <div className="tagrow">
         <span className="note">タグ：</span>
@@ -72,7 +75,7 @@ export function TrackEditor({ init, tagSuggestions, onSubmit, onCancel, onError 
       <p className="note">
         {init.mode === "edit"
           ? "ここで直したBPMは「手入力」として保存され、要確認の印は消えます。Escで閉じます。"
-          : "ネットで見つからなかった曲は、ここでBPMを入れて追加します。Escで閉じます。"}
+          : "ネットで見つからなかった曲は、ここでBPMを入れて追加します。"}
       </p>
     </div>
   );

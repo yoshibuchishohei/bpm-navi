@@ -17,7 +17,11 @@ export interface Track {
   added: string;
 }
 
+/** auto：まだかけていなければBPM順、かけ始めたらつなぎやすい順 */
+export type SortMode = "auto" | "bpm" | "artist" | "added";
+
 export interface AppState {
+  sortMode?: SortMode;
   /** リストを絞り込んでいるタグ（すべて付いている曲だけ表示） */
   filterTags?: string[];
   tracks: Track[];
@@ -44,6 +48,3 @@ export interface ProviderStatus {
   label: string;
   enabled: boolean;
 }
-
-/** リストに並ぶ1行：ライブラリの曲か、検索で見つかった候補 */
-export type ListItem = { kind: "local"; track: Track } | { kind: "remote"; result: LookupResult };

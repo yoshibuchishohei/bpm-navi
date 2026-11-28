@@ -17,10 +17,12 @@ interface Row {
 interface Props {
   inLibrary: (artist: string, title: string) => boolean;
   onAdd: (tracks: NewTrack[]) => void;
-  onClose: () => void;
+  onClose?: () => void;
+  /** 追加画面の中に埋め込むとき（枠と見出しを出さない） */
+  embedded?: boolean;
 }
 
-export function BulkAdd({ inLibrary, onAdd, onClose }: Props) {
+export function BulkAdd({ inLibrary, onAdd, onClose, embedded }: Props) {
   const [text, setText] = useState("");
   const [rows, setRows] = useState<Row[]>([]);
   const [progress, setProgress] = useState("");
@@ -76,13 +78,13 @@ export function BulkAdd({ inLibrary, onAdd, onClose }: Props) {
   }
 
   return (
-    <div className="panel">
-      <h3>まとめて追加</h3>
+    <div className={embedded ? "" : "panel"}>
+      {!embedded && <h3>まとめて追加</h3>}
       <textarea value={text} onChange={e => setText(e.target.value)}
         placeholder={"1行に1曲：アーティスト - 曲名\nBPMが分かっていれば末尾に「 - 92」のように付けてもOK"} />
       <div className="btnrow">
         <button className="primary" onClick={find} disabled={busy}>BPMを探す</button>
-        <button onClick={onClose}>閉じる</button>
+        {onClose && <button onClick={onClose}>閉じる</button>}
         <span className="note">{progress}</span>
       </div>
       {rows.length > 0 && (
